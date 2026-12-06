@@ -1,17 +1,22 @@
 # chatrepl
 
-A minimal agent for OpenAI-compatible Chat Completions APIs with four built-in tools:
+A minimal agent for OpenAI Chat Completions-compatible APIs with four built-in tools:
 
 - `read`
 - `write`
 - `edit`
 - `shell`
 
+## Design philosophy
+
+- **Direct, strongly-typed, and succinct code**: Implemented as a single, readable module with explicit types and straightforward control flow instead of speculative abstraction layers.
+- **Minimal, low-friction harness**: Keeps the agent loop, base system prompt, and four typed tools intentionally lean so the harness stays out of the way and does not add friction or redundant context to modern LLMs.
+
 ## Features
 
 - Interactive Python-powered REPL
 - Python 2.7+ and Python 3 compatible
-- Works with OpenAI-compatible `/chat/completions` endpoints
+- Works with OpenAI Chat Completions-compatible `/chat/completions` endpoints
 - Discovery of `AGENTS.md` and `CLAUDE.md` in the current working directory and all of its parent directories
 - Image files are attached to the conversation when opened with the `read` tool
 - Streaming assistant responses
@@ -31,11 +36,11 @@ pip install chatrepl
 ### CLI options
 
 ```text
--k, --api-key           API key for the OpenAI-compatible endpoint
--u, --base-url          Base URL, e.g. http://localhost:11434/v1
--m, --model             Model ID
---no-stream             Disable streaming
---no-context-files      Disable AGENTS.md and CLAUDE.md discovery
+-k, --api-key           API key for the OpenAI Chat Completions-compatible endpoint, e.g. sk-...
+-u, --base-url          Base API URL or full chat completions endpoint, e.g. https://api.openai.com/v1
+-m, --model             Model ID, e.g. gpt-4o
+--no-stream             Disable streaming and use regular responses
+--no-context-files      Disable AGENTS.md and CLAUDE.md discovery in the current directory and its parents
 --debug                 Print tool call deltas as they stream in
 ```
 
@@ -43,9 +48,9 @@ pip install chatrepl
 
 ```bash
 chatrepl \
-  --api-key "your-api-key" \
+  --api-key "sk-..." \
   --base-url "https://api.openai.com/v1" \
-  --model "gpt-5.4"
+  --model "gpt-4o"
 ```
 
 You enter a Python interactive console with helper functions preloaded.
@@ -70,7 +75,7 @@ Exit with `exit()` or EOF.
 
 ```bash
 chatrepl \
-  --api-key "your-api-key" \
+  --api-key "sk-..." \
   --base-url "https://api.openai.com/v1" \
   --model "gpt-4o" \
   "Inspect this repository and summarize the build system"
@@ -80,7 +85,7 @@ chatrepl \
 
 ```bash
 cat prompt.txt | chatrepl \
-  --api-key "your-api-key" \
+  --api-key "sk-..." \
   --base-url "https://api.openai.com/v1" \
   --model "gpt-4o"
 ```

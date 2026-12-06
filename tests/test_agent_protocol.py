@@ -12,8 +12,9 @@ import chat_completions_conversation_with_tools as client
 
 
 def conversation():
+    system_prompt, _ = chatrepl.compose_system_prompt(False)
     return client.ChatCompletionsConversationWithTools(
-        "test", "http://example.invalid/v1", "test", chatrepl.SYSTEM_PROMPT, chatrepl.TOOLS_BY_NAME)
+        "test", "http://example.invalid/v1", "test", system_prompt, chatrepl.TOOLS_BY_NAME)
 
 
 def body_for(message, reason, stream, complete=True):
@@ -61,7 +62,7 @@ def test_multiple_tool_calls_do_not_insert_blank_user_messages(monkeypatch, tmpd
 def test_send_without_text_continues_appended_history(monkeypatch, stream):
     requests = install_responses(monkeypatch, [body_for({"content": "ok"}, "stop", stream)])
     conv = conversation()
-    namespace = chatrepl.build_namespace(conv, stream, chatrepl.SYSTEM_PROMPT, False, [])
+    namespace = chatrepl.build_namespace(conv, stream, False, [])
     namespace["append"]("already appended")
     namespace["send"]()
     assert [m["role"] for m in requests[0]["messages"]] == ["system", "user"]
@@ -115,8 +116,8 @@ def test_shell_result_preserves_separate_streams(monkeypatch, capfd):
     source = "import os; os.write(1,b'OUT1\\n'); os.write(2,b'ERR1\\n'); os.write(1,b'OUT2\\n'); os.write(2,b'ERR2\\n'); raise SystemExit(7)"
     monkeypatch.setattr(chatrepl, "build_live_shell_command", lambda command: [sys.executable, "-c", source])
     monkeypatch.setattr(chatrepl, "SYS_STDOUT_BUFFER", io.BytesIO())
-    result = chatrepl.tool_shell({"command": "test child"})
-    assert result == "Exit code: 7\n\nstdout:\nOUT1\nOUT2\n\n\nstderr:\nERR1\nERR2\n"
+    result = chatrepl.tool_shell("test child")
+    assert result.text == "Exit code: 7\n\nstdout:\nOUT1\nOUT2\n\n\nstderr:\nERR1\nERR2\n"
     out, err = capfd.readouterr()
     assert out == "OUT1\nOUT2\n"
     assert err == "ERR1\nERR2\n"
@@ -131,7 +132,7 @@ def test_shell_result_preserves_separate_streams(monkeypatch, capfd):
 def test_shell_result_handles_single_or_empty_streams(monkeypatch, capfd, source, expected, out, err):
     monkeypatch.setattr(chatrepl, "build_live_shell_command", lambda command: [sys.executable, "-c", source])
     monkeypatch.setattr(chatrepl, "SYS_STDOUT_BUFFER", io.BytesIO())
-    assert chatrepl.tool_shell({"command": "test child"}) == expected
+    assert chatrepl.tool_shell("test child").text == expected
     captured_out, captured_err = capfd.readouterr()
     assert captured_out == out
     assert captured_err == err

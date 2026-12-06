@@ -25,74 +25,85 @@ def write_bytes(directory, name, content):
 
 def test_tool_read_full_file(tmpdir):
     path = write_bytes(tmpdir, "hello.txt", b"line1\nline2\nline3\n")
-    assert tool_read({"path": path}) == "line1\nline2\nline3\n"
+    result = tool_read(path)
+    assert result.text == "line1\nline2\nline3\n"
+    assert result.image_urls == []
 
 
 def test_tool_read_with_limit_returns_remaining_hint(tmpdir):
     path = write_bytes(tmpdir, "hello.txt", b"line1\nline2\nline3\n")
-    result = tool_read({"path": path, "offset": 2, "limit": 1})
-    assert result == "line2\n\n\n[1 more lines in file. Use offset=3 to continue.]"
+    result = tool_read(path, offset=2, limit=1)
+    assert result.text == "line2\n\n\n[1 more lines in file. Use offset=3 to continue.]"
 
 
 def test_tool_read_offset_to_end_without_limit(tmpdir):
     path = write_bytes(tmpdir, "hello.txt", b"line1\nline2\nline3\n")
-    result = tool_read({"path": path, "offset": 2})
-    assert result == "line2\nline3\n"
+    result = tool_read(path, offset=2)
+    assert result.text == "line2\nline3\n"
 
 
 def test_tool_read_offset_beyond_eof(tmpdir):
     path = write_bytes(tmpdir, "hello.txt", b"line1\nline2\n")
-    result = tool_read({"path": path, "offset": 5})
-    assert result == "Error: offset 5 is beyond end of file (2 lines total)"
+    result = tool_read(path, offset=5)
+    assert result.text == "Error: offset 5 is beyond end of file (2 lines total)"
 
 
 def test_tool_read_invalid_offset(tmpdir):
     path = write_bytes(tmpdir, "hello.txt", b"line1\n")
-    assert tool_read({"path": path, "offset": 0}) == "Error: offset must be >= 1"
+    assert tool_read(path, offset=0).text == "Error: offset must be >= 1"
 
 
 def test_tool_read_invalid_limit(tmpdir):
     path = write_bytes(tmpdir, "hello.txt", b"line1\n")
-    assert tool_read({"path": path, "limit": -1}) == "Error: limit must be >= 0"
+    assert tool_read(path, limit=-1).text == "Error: limit must be >= 0"
 
 
 def test_tool_read_missing_file():
-    result = tool_read({"path": "/nonexistent/path/file.txt"})
-    assert result.startswith("Error reading")
+    result = tool_read("/nonexistent/path/file.txt")
+    assert result.text.startswith("Error reading")
 
 
 def test_tool_read_empty_file(tmpdir):
     path = write_bytes(tmpdir, "empty.txt", b"")
-    assert tool_read({"path": path}) == ""
+    assert tool_read(path).text == ""
 
 
 def test_tool_read_empty_file_offset_beyond(tmpdir):
     path = write_bytes(tmpdir, "empty.txt", b"")
-    result = tool_read({"path": path, "offset": 2})
-    assert result == "Error: offset 2 is beyond end of file (0 lines total)"
+    result = tool_read(path, offset=2)
+    assert result.text == "Error: offset 2 is beyond end of file (0 lines total)"
 
 
 def test_tool_read_unicode(tmpdir):
     path = write_bytes(tmpdir, "uni.txt", u"\u4f60\u597d\n".encode("utf-8"))
-    assert tool_read({"path": path}) == u"\u4f60\u597d\n"
+    assert tool_read(path).text == u"\u4f60\u597d\n"
 
 
 def test_tool_read_invalid_utf8_is_replaced(tmpdir):
     path = write_bytes(tmpdir, "bad.txt", b"ok\xff\n")
-    result = tool_read({"path": path})
-    assert u"\ufffd" in result
+    result = tool_read(path)
+    assert u"\ufffd" in result.text
 
 
 def test_tool_read_uses_offset_default_of_one(tmpdir):
     path = write_bytes(tmpdir, "hello.txt", b"only\n")
-    result = tool_read({"path": path, "offset": 1, "limit": 10})
-    assert result == "only\n"
+    result = tool_read(path, offset=1, limit=10)
+    assert result.text == "only\n"
 
 
 def test_tool_read_zero_limit_returns_hint(tmpdir):
     path = write_bytes(tmpdir, "hello.txt", b"line1\nline2\nline3\n")
-    result = tool_read({"path": path, "offset": 1, "limit": 0})
-    assert "more lines in file" in result
+    result = tool_read(path, offset=1, limit=0)
+    assert "more lines in file" in result.text
+
+
+def test_tool_read_image_directly(tmpdir):
+    path = write_bytes(tmpdir, "pixel.png", PNG_BYTES)
+    result = tool_read(path)
+
+    assert result.text == "Read image file [image/png]"
+    assert len(result.image_urls) == 1
+    assert result.image_urls[0].startswith("data:image/png;base64,")
 
 
 def test_run_tool_reads_image_as_attachment(tmpdir):

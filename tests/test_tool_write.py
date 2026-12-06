@@ -18,28 +18,28 @@ def test_run_tool_rejects_non_object_arguments():
 
 def test_tool_write_creates_file_with_parent_directories(tmpdir):
     path = os.path.join(str(tmpdir), "out", "nested", "file.txt")
-    result = tool_write({"path": path, "content": "hello"})
+    result = tool_write(path, "hello")
 
-    assert result == "Successfully wrote 5 characters to %s" % path
+    assert result.text == "Successfully wrote 5 characters to %s" % path
     with open(path, "rb") as handle:
         assert handle.read() == b"hello"
 
 
 def test_tool_write_overwrites_existing_file(tmpdir):
     path = os.path.join(str(tmpdir), "file.txt")
-    tool_write({"path": path, "content": "first"})
-    result = tool_write({"path": path, "content": "second"})
+    tool_write(path, "first")
+    result = tool_write(path, "second")
 
-    assert result.startswith("Successfully wrote 6 characters")
+    assert result.text.startswith("Successfully wrote 6 characters")
     with open(path, "rb") as handle:
         assert handle.read() == b"second"
 
 
 def test_tool_write_unicode_content(tmpdir):
     path = os.path.join(str(tmpdir), "uni.txt")
-    result = tool_write({"path": path, "content": u"\u4f60\u597d"})
+    result = tool_write(path, u"\u4f60\u597d")
 
-    assert result.startswith("Successfully wrote 2 characters")
+    assert result.text.startswith("Successfully wrote 2 characters")
     with open(path, "rb") as handle:
         assert handle.read() == u"\u4f60\u597d".encode("utf-8")
 
@@ -47,8 +47,8 @@ def test_tool_write_unicode_content(tmpdir):
 def test_tool_write_error_when_path_is_directory(tmpdir):
     directory = os.path.join(str(tmpdir), "dir")
     os.makedirs(directory)
-    result = tool_write({"path": directory, "content": "x"})
-    assert result.startswith("Error writing")
+    result = tool_write(directory, "x")
+    assert result.text.startswith("Error writing")
 
 
 def test_ensure_parent_dir_creates_nested_directories(tmpdir):

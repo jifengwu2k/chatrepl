@@ -1,13 +1,4 @@
----
-title: Python Coding Guidelines
-date: 2025-08-29
-categories:
-  - "Programming"
-tags:
-  - "reference"
-  - "python"
-  - "coding-guidelines"
----
+# Python Coding Guidelines
 
 ## General Principles
 

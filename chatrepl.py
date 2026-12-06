@@ -13,7 +13,7 @@ import sys
 from code import InteractiveConsole
 from enum import Enum
 from pydoc import TextDoc, plain
-from typing import IO, List, Optional, Text
+from typing import Any, Callable, Dict, IO, List, Optional, Text, Tuple
 
 from chat_completions_conversation_with_tools import (
     ChatCompletionsConversationWithTools,
@@ -80,28 +80,32 @@ class ToolResult(object):
         self.image_urls = [] if image_urls is None else image_urls
 
 
+class StreamedState(object):
+    __slots__ = (
+        "text_seen",
+        "reasoning_seen",
+        "reasoning_open",
+        "tool_header_printed",
+    )
+
+    def __init__(
+        self,
+        text_seen=False,
+        reasoning_seen=False,
+        reasoning_open=False,
+        tool_header_printed=False,
+    ):
+        # type: (bool, bool, bool, bool) -> None
+        self.text_seen = text_seen
+        self.reasoning_seen = reasoning_seen
+        self.reasoning_open = reasoning_open
+        self.tool_header_printed = tool_header_printed
+
+
 class RunAgentTurnState(Enum):
     SEND_STREAMING_RESPONSE = "send_streaming_response"
     SEND_NON_STREAMING_RESPONSE = "send_non_streaming_response"
     HANDLE_ASSISTANT_MESSAGE = "handle_assistant_message"
-
-
-SYSTEM_PROMPT = (
-    """You are an agent with four tools: read, write, edit, shell (%s).
-
-Tool rules:
-- Use read for inspecting files.
-- read also opens images (jpg, png, gif, webp, bmp) as attachments.
-- If a file is large, use read with offset/limit.
-- Use write for creating new files or completely rewriting files.
-- Use edit for precise changes to existing files.
-- For edit, every edits[].oldText must match exactly once in the original file.
-- All edits in one call are matched against the original file, not incrementally.
-- Do not create overlapping edits.
-- Use shell for shell commands.
-- Prefer short, safe shell commands.
-""" % get_unicode_shell()
-)
 
 ReadParameters = create_typeddict(
     "ReadParameters",
@@ -170,8 +174,8 @@ TOOLS_BY_NAME = {
     ),
     "shell": Tool(
         description=(
-            "Execute a shell command in the current working directory. "
-            "Returns stdout and stderr combined."
+            "Execute a shell command using %s in the current working directory. "
+            "Returns stdout and stderr combined." % get_unicode_shell()
         ),
         parameters_typeddict=ShellParameters,
     ),
@@ -222,8 +226,9 @@ def find_context_file_paths(start_directory):
     return context_file_paths
 
 
-def compose_system_prompt(base_system_prompt, context_files_enabled):
-    # type: (Text, bool) -> tuple
+def compose_system_prompt(context_files_enabled):
+    # type: (bool) -> Tuple[Text, List[Text]]
+    base_system_prompt = "You are a helpful assistant."
     if not context_files_enabled:
         return base_system_prompt, []
 
@@ -260,49 +265,27 @@ def is_image_path(path):
     return os.path.splitext(path)[1].lower() in IMAGE_FILE_EXTENSIONS
 
 
-def tool_read_image(arguments):
-    # type: (dict) -> ToolResult
-    path = arguments["path"]
-    try:
-        data_uri = file_to_unicode_base64_data_uri(text_to_filesystem_str(path))
-    except Exception as exc:
-        return ToolResult("Error reading %s: %s" % (path, exc))
-
-    mime_type = data_uri[len("data:"):data_uri.index(";base64,")]
-    return ToolResult("Read image file [%s]" % mime_type, [data_uri])
-
-
-def run_read_tool(arguments):
-    # type: (dict) -> ToolResult
-    path = arguments["path"]
+def tool_read(path, offset=None, limit=None):
+    # type: (Text, Optional[int], Optional[int]) -> ToolResult
     if is_image_path(path):
-        return tool_read_image(arguments)
-    return ToolResult(tool_read(arguments))
+        try:
+            data_uri = file_to_unicode_base64_data_uri(text_to_filesystem_str(path))
+        except Exception as exc:
+            return ToolResult("Error reading %s: %s" % (path, exc))
 
+        mime_type = data_uri[len("data:"):data_uri.index(";base64,")]
+        return ToolResult("Read image file [%s]" % mime_type, [data_uri])
 
-def tool_read(arguments):
-    # type: (dict) -> Text
-    path = arguments["path"]
-
-    if "offset" in arguments:
-        offset = arguments["offset"]
-        if offset is None:
-            offset = 1
-    else:
+    if offset is None:
         offset = 1
 
-    if "limit" in arguments:
-        limit = arguments["limit"]
-    else:
-        limit = None
-
     if offset < 1:
-        return "Error: offset must be >= 1"
+        return ToolResult("Error: offset must be >= 1")
 
     if limit is not None and limit < 0:
-        return "Error: limit must be >= 0"
+        return ToolResult("Error: limit must be >= 0")
 
-    selected = []
+    selected = []  # type: List[Text]
     selected_count = 0
     total_lines = 0
 
@@ -314,30 +297,38 @@ def tool_read(arguments):
                     selected.append(line)
                     selected_count += 1
     except Exception as exc:
-        return "Error reading %s: %s" % (path, exc)
+        return ToolResult("Error reading %s: %s" % (path, exc))
 
     if total_lines == 0:
         if offset > 1:
-            return "Error: offset %s is beyond end of file (0 lines total)" % offset
-        return ""
+            return ToolResult(
+                "Error: offset %s is beyond end of file (0 lines total)" % offset
+            )
+        return ToolResult("")
 
     if offset > total_lines:
-        return "Error: offset %s is beyond end of file (%s lines total)" % (
-            offset,
-            total_lines,
+        return ToolResult(
+            "Error: offset %s is beyond end of file (%s lines total)"
+            % (
+                offset,
+                total_lines,
+            )
         )
 
     selected_text = "".join(selected)
     end_line = (offset - 1) + len(selected)
 
     if limit is not None and end_line < total_lines:
-        return "%s\n\n[%s more lines in file. Use offset=%s to continue.]" % (
-            selected_text,
-            total_lines - end_line,
-            end_line + 1,
+        return ToolResult(
+            "%s\n\n[%s more lines in file. Use offset=%s to continue.]"
+            % (
+                selected_text,
+                total_lines - end_line,
+                end_line + 1,
+            )
         )
 
-    return selected_text
+    return ToolResult(selected_text)
 
 
 def ensure_parent_dir(path):
@@ -354,20 +345,20 @@ def ensure_parent_dir(path):
         os.mkdir(directory)
 
 
-def tool_write(arguments):
-    # type: (dict) -> Text
-    path = arguments["path"]
-    content = arguments["content"]
+def tool_write(path, content):
+    # type: (Text, Text) -> ToolResult
     try:
         ensure_parent_dir(path)
         write_text_file(path, content)
-        return "Successfully wrote %s characters to %s" % (len(content), path)
+        return ToolResult(
+            "Successfully wrote %s characters to %s" % (len(content), path)
+        )
     except Exception as exc:
-        return "Error writing %s: %s" % (path, exc)
+        return ToolResult("Error writing %s: %s" % (path, exc))
 
 
 def find_all_occurrences(haystack, needle):
-    # type: (Text, Text) -> list
+    # type: (Text, Text) -> List[int]
     if needle == "":
         return []
     positions = []
@@ -382,7 +373,7 @@ def find_all_occurrences(haystack, needle):
 
 
 def apply_exact_edits(original, edits):
-    # type: (Text, list) -> Text
+    # type: (Text, List[EditReplacement]) -> Text
     spans = []
     edit_index = 0
     for edit in edits:
@@ -434,45 +425,40 @@ def unified_diff(old_text, new_text, path):
     return "\n".join(diff_lines)
 
 
-def tool_edit(arguments):
-    # type: (dict) -> Text
-    path = arguments["path"]
-    edits = arguments["edits"]
-
+def tool_edit(path, edits):
+    # type: (Text, List[EditReplacement]) -> ToolResult
     try:
         original = read_text_file(path)
     except Exception as exc:
-        return "Error reading %s for edit: %s" % (path, exc)
+        return ToolResult("Error reading %s for edit: %s" % (path, exc))
 
     try:
         updated = apply_exact_edits(original, edits)
     except Exception as exc:
-        return "Edit failed: %s" % exc
+        return ToolResult("Edit failed: %s" % exc)
 
     if updated == original:
-        return "No changes made."
+        return ToolResult("No changes made.")
 
     try:
         write_text_file(path, updated)
     except Exception as exc:
-        return "Error writing edited file %s: %s" % (path, exc)
+        return ToolResult("Error writing edited file %s: %s" % (path, exc))
 
     diff = unified_diff(original, updated, path)
-    return "Applied %s edit(s) to %s\n\n%s" % (len(edits), path, diff)
+    return ToolResult("Applied %s edit(s) to %s\n\n%s" % (len(edits), path, diff))
 
 
 def build_live_shell_command(command):
-    # type: (Text) -> list
+    # type: (Text) -> List[Text]
     if POSIX_OR_NT == "nt":
         return ["cmd.exe", "/c", command]
     else:
         return [get_unicode_shell(), "-lc", command]
 
 
-def tool_shell(arguments):
-    # type: (dict) -> Text
-    command = arguments["command"]
-
+def tool_shell(command):
+    # type: (Text) -> ToolResult
     fputs(SYS_STDOUT_BUFFER, "$ %s\n" % command)
 
     try:
@@ -485,19 +471,19 @@ def tool_shell(arguments):
             result.extend(["", "stdout:", stdout_buffer.decode("utf-8", "replace")])
         if stderr_buffer:
             result.extend(["", "stderr:", stderr_buffer.decode("utf-8", "replace")])
-        return "\n".join(result)
+        return ToolResult("\n".join(result))
     except Exception as exc:
-        return "Error executing shell command: %s" % exc
+        return ToolResult("Error executing shell command: %s" % exc)
 
 
 def run_tool(name, arguments):
-    # type: (Text, object) -> ToolResult
+    # type: (Text, Any) -> ToolResult
     tools = {
         "read": tool_read,
         "write": tool_write,
         "edit": tool_edit,
         "shell": tool_shell,
-    }
+    }  # type: Dict[Text, Callable[..., ToolResult]]
     tool = tools.get(name)
     if tool is None:
         return ToolResult("Unknown tool: %s" % name)
@@ -512,22 +498,18 @@ def run_tool(name, arguments):
         )
 
     try:
-        if name == "read":
-            return run_read_tool(arguments)
-        return ToolResult(tool(arguments))
+        return tool(**arguments)
     except Exception as exc:
         return ToolResult("Error running %s tool: %s" % (name, exc))
 
 
 def refresh_conversation_system_prompt(
     conversation,
-    base_system_prompt,
     context_files_enabled,
     update_messages=True,
 ):
-    # type: (ChatCompletionsConversationWithTools, Text, bool, bool) -> list
+    # type: (ChatCompletionsConversationWithTools, bool, bool) -> List[Text]
     system_prompt, context_file_paths = compose_system_prompt(
-        base_system_prompt,
         context_files_enabled,
     )
     conversation.set_system_prompt(system_prompt, update_messages=update_messages)
@@ -541,7 +523,7 @@ def run_agent_turn(
     image_url=None,
     debug=False,
 ):
-    # type: (ChatCompletionsConversationWithTools, bool, Optional[Text], object, bool) -> None
+    # type: (ChatCompletionsConversationWithTools, bool, Optional[Text], Optional[Text], bool) -> None
     pending_text = text
     pending_image_url = image_url
     assistant_message = None
@@ -553,43 +535,38 @@ def run_agent_turn(
 
     while True:
         if state == RunAgentTurnState.SEND_STREAMING_RESPONSE:
-            streamed_state = {
-                "text_seen": False,
-                "reasoning_seen": False,
-                "reasoning_open": False,
-                "tool_header_printed": False,
-            }
+            streamed_state = StreamedState()
 
             def on_stream_reasoning(reasoning_piece):
                 # type: (Text) -> None
-                if streamed_state["text_seen"]:
+                if streamed_state.text_seen:
                     fputs(SYS_STDOUT_BUFFER, "\n")
-                    streamed_state["text_seen"] = False
-                if not streamed_state["reasoning_seen"]:
+                    streamed_state.text_seen = False
+                if not streamed_state.reasoning_seen:
                     fputs(SYS_STDOUT_BUFFER, "[reasoning]\n")
-                    streamed_state["reasoning_seen"] = True
-                streamed_state["reasoning_open"] = True
+                    streamed_state.reasoning_seen = True
+                streamed_state.reasoning_open = True
                 fputs(SYS_STDOUT_BUFFER, reasoning_piece)
 
             def on_stream_text(text_piece):
                 # type: (Text) -> None
-                if streamed_state["reasoning_open"]:
+                if streamed_state.reasoning_open:
                     fputs(SYS_STDOUT_BUFFER, "\n")
-                    streamed_state["reasoning_open"] = False
-                streamed_state["text_seen"] = True
+                    streamed_state.reasoning_open = False
+                streamed_state.text_seen = True
                 fputs(SYS_STDOUT_BUFFER, text_piece)
 
             def on_stream_tool_call_delta(tool_call_delta):
-                # type: (dict) -> None
-                if streamed_state["reasoning_open"]:
+                # type: (Dict[Text, Any]) -> None
+                if streamed_state.reasoning_open:
                     fputs(SYS_STDOUT_BUFFER, "\n")
-                    streamed_state["reasoning_open"] = False
-                if streamed_state["text_seen"]:
+                    streamed_state.reasoning_open = False
+                if streamed_state.text_seen:
                     fputs(SYS_STDOUT_BUFFER, "\n")
-                    streamed_state["text_seen"] = False
-                if not streamed_state["tool_header_printed"]:
+                    streamed_state.text_seen = False
+                if not streamed_state.tool_header_printed:
                     fputs(SYS_STDOUT_BUFFER, "[assistant is preparing tool call(s)]\n")
-                    streamed_state["tool_header_printed"] = True
+                    streamed_state.tool_header_printed = True
                 if debug:
                     fputs(SYS_STDOUT_BUFFER, "%s\n" % json.dumps(tool_call_delta))
 
@@ -602,8 +579,8 @@ def run_agent_turn(
             )
             if (
                 assistant_message.content
-                or streamed_state["reasoning_seen"]
-                or streamed_state["tool_header_printed"]
+                or streamed_state.reasoning_seen
+                or streamed_state.tool_header_printed
             ):
                 fputs(SYS_STDOUT_BUFFER, "\n")
             state = RunAgentTurnState.HANDLE_ASSISTANT_MESSAGE
@@ -667,14 +644,14 @@ def run_agent_turn(
 
 
 def get_multiline_input(initial_lines=None):
-    # type: (object) -> Text
+    # type: (Optional[List[Text]]) -> Text
     if initial_lines is None:
         initial_lines = []
     return "\n".join(get_unicode_multiline_input_with_editor(initial_lines, None))
 
 
 def print_banner(conversation, functions, context_files_enabled, context_file_paths):
-    # type: (ChatCompletionsConversationWithTools, list, bool, list) -> Text
+    # type: (ChatCompletionsConversationWithTools, List[Callable[..., Any]], bool, List[Text]) -> Text
     banner_lines = [
         "Welcome to chatrepl. Use one of the following commands to interact with %s:"
         % conversation.model,
@@ -701,14 +678,13 @@ def print_banner(conversation, functions, context_files_enabled, context_file_pa
 def build_namespace(
     conversation,
     default_stream_enabled,
-    base_system_prompt,
     context_files_enabled,
     context_file_paths,
     debug=False,
 ):
-    # type: (ChatCompletionsConversationWithTools, bool, Text, bool, list, bool) -> dict
+    # type: (ChatCompletionsConversationWithTools, bool, bool, List[Text], bool) -> Dict[Text, Any]
     def send(text=None, image_path=None, stream=default_stream_enabled):
-        # type: (Optional[Text], object, bool) -> None
+        # type: (Optional[Text], Optional[Text], bool) -> None
         """Send a message, or continue appended history when text is omitted. Optionally include an image and control streaming."""
         image_url = None
         if image_path is not None:
@@ -753,7 +729,6 @@ def build_namespace(
         """Reset the conversation to the system prompt only."""
         refresh_conversation_system_prompt(
             conversation,
-            base_system_prompt,
             context_files_enabled,
             update_messages=False,
         )
@@ -805,20 +780,26 @@ def build_namespace(
 
 
 def main():
+    # type: () -> None
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "-k",
         "--api-key",
         required=True,
-        help="API key for the OpenAI-compatible endpoint",
+        help="API key for the OpenAI Chat Completions-compatible endpoint, e.g. sk-...",
     )
     parser.add_argument(
         "-u",
         "--base-url",
         required=True,
-        help="Base API URL or full chat completions endpoint, e.g. http://localhost:11434/v1",
+        help="Base API URL or full chat completions endpoint, e.g. https://api.openai.com/v1",
     )
-    parser.add_argument("-m", "--model", required=True, help="Model ID")
+    parser.add_argument(
+        "-m",
+        "--model",
+        required=True,
+        help="Model ID, e.g. gpt-4o",
+    )
     parser.add_argument(
         "--no-stream",
         action="store_true",
@@ -846,20 +827,14 @@ def main():
     prompt = map(lambda component: stdin_str_to_text(component), args.prompt)
 
     context_files_enabled = not no_context_files
+    system_prompt, context_file_paths = compose_system_prompt(context_files_enabled)
     conversation = ChatCompletionsConversationWithTools(
         api_key=api_key,
         base_url=base_url,
         model=model,
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=system_prompt,
         tools_by_name=TOOLS_BY_NAME,
     )
-    context_file_paths = refresh_conversation_system_prompt(
-        conversation,
-        SYSTEM_PROMPT,
-        context_files_enabled,
-        update_messages=False,
-    )
-    conversation.reset()
 
     initial_prompt = " ".join(prompt).strip()
 
@@ -926,7 +901,6 @@ def main():
     namespace = build_namespace(
         conversation,
         default_stream_enabled,
-        SYSTEM_PROMPT,
         context_files_enabled,
         context_file_paths,
         debug=debug,

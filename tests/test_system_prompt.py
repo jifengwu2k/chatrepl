@@ -6,19 +6,19 @@
 
 import os
 
-from chatrepl import SYSTEM_PROMPT, compose_system_prompt
+from chatrepl import compose_system_prompt
 
 
 def test_compose_system_prompt_disabled():
-    prompt, paths = compose_system_prompt(SYSTEM_PROMPT, False)
-    assert prompt == SYSTEM_PROMPT
+    prompt, paths = compose_system_prompt(False)
+    assert prompt == "You are a helpful assistant."
     assert paths == []
 
 
 def test_compose_system_prompt_enabled_without_files(tmpdir, monkeypatch):
     monkeypatch.chdir(str(tmpdir))
-    prompt, paths = compose_system_prompt(SYSTEM_PROMPT, True)
-    assert prompt == SYSTEM_PROMPT
+    prompt, paths = compose_system_prompt(True)
+    assert prompt == "You are a helpful assistant."
     assert paths == []
 
 
@@ -28,12 +28,12 @@ def test_compose_system_prompt_includes_agents_md(tmpdir, monkeypatch):
         handle.write(b"Follow the project rules.")
 
     monkeypatch.chdir(str(tmpdir))
-    prompt, paths = compose_system_prompt(SYSTEM_PROMPT, True)
+    prompt, paths = compose_system_prompt(True)
 
     assert paths == [context_path]
     assert "AGENTS.md" in prompt
     assert "Follow the project rules." in prompt
-    assert prompt.startswith(SYSTEM_PROMPT)
+    assert prompt.startswith("You are a helpful assistant.")
 
 
 def test_compose_system_prompt_includes_claude_md(tmpdir, monkeypatch):
@@ -42,7 +42,7 @@ def test_compose_system_prompt_includes_claude_md(tmpdir, monkeypatch):
         handle.write(b"Claude instructions.")
 
     monkeypatch.chdir(str(tmpdir))
-    prompt, paths = compose_system_prompt(SYSTEM_PROMPT, True)
+    prompt, paths = compose_system_prompt(True)
 
     assert paths == [context_path]
     assert "Claude instructions." in prompt
@@ -60,7 +60,7 @@ def test_compose_system_prompt_includes_both_files_in_listing_order(tmpdir, monk
     write_context_file(tmpdir, "CLAUDE.md", b"claude rules\n")
 
     monkeypatch.chdir(str(tmpdir))
-    prompt, paths = compose_system_prompt(SYSTEM_PROMPT, True)
+    prompt, paths = compose_system_prompt(True)
 
     # One context file per directory: AGENTS.md shadows CLAUDE.md.
     assert paths == [agents_path]
@@ -73,7 +73,7 @@ def test_compose_system_prompt_prefers_override_file(tmpdir, monkeypatch):
     write_context_file(tmpdir, "AGENTS.md", b"agents rules\n")
 
     monkeypatch.chdir(str(tmpdir))
-    prompt, paths = compose_system_prompt(SYSTEM_PROMPT, True)
+    prompt, paths = compose_system_prompt(True)
 
     assert paths == [override_path]
     assert "override rules" in prompt
@@ -85,7 +85,7 @@ def test_compose_system_prompt_includes_parent_directories(tmpdir, monkeypatch):
     child_directory = tmpdir.mkdir("project")
 
     monkeypatch.chdir(str(child_directory))
-    prompt, paths = compose_system_prompt(SYSTEM_PROMPT, True)
+    prompt, paths = compose_system_prompt(True)
 
     assert paths == [parent_path]
     assert "parent rules" in prompt
@@ -98,7 +98,7 @@ def test_compose_system_prompt_orders_outermost_first(tmpdir, monkeypatch):
     deep_directory = child_directory.mkdir("src")
 
     monkeypatch.chdir(str(deep_directory))
-    prompt, paths = compose_system_prompt(SYSTEM_PROMPT, True)
+    prompt, paths = compose_system_prompt(True)
 
     assert paths == [outer_path, inner_path]
     assert prompt.index("outer rules") < prompt.index("inner rules")
@@ -109,7 +109,7 @@ def test_compose_system_prompt_ignores_context_directories(tmpdir, monkeypatch):
     os.makedirs(os.path.join(str(tmpdir), "AGENTS.md"))
 
     monkeypatch.chdir(str(tmpdir))
-    prompt, paths = compose_system_prompt(SYSTEM_PROMPT, True)
+    prompt, paths = compose_system_prompt(True)
 
     assert paths == []
-    assert prompt == SYSTEM_PROMPT
+    assert prompt == "You are a helpful assistant."

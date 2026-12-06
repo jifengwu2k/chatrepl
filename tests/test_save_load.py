@@ -9,16 +9,17 @@ import os
 
 from chat_completions_conversation_with_tools import ChatCompletionsConversationWithTools
 
-from chatrepl import SYSTEM_PROMPT, build_namespace
+from chatrepl import build_namespace, compose_system_prompt
 
 
 def build_conversation():
     # type: () -> ChatCompletionsConversationWithTools
+    system_prompt, _ = compose_system_prompt(False)
     return ChatCompletionsConversationWithTools(
         api_key="test-key",
         base_url="http://example.invalid/v1",
         model="test-model",
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=system_prompt,
         tools_by_name={},
     )
 
@@ -28,7 +29,6 @@ def build_namespace_for(conversation):
     return build_namespace(
         conversation,
         True,
-        SYSTEM_PROMPT,
         False,
         [],
     )
